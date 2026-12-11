@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Disney+ Episode Guard",
   "short_name": "Episode Guard",
-  "version": "1.5.0",
-  "description": "Helps keep Disney+ Next Episode prompts open and adds a manual Exit Player fallback near the end of playback.",
+  "version": "1.6.0",
+  "description": "Attempts to recover the current Disney+ episode after an unsolicited transition, without intercepting player controls.",
   "minimum_chrome_version": "111",
   "permissions": [
     "storage"
