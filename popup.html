@@ -10,60 +10,40 @@
   <main>
     <header>
       <div class="logo" aria-hidden="true">🛡</div>
-      <div><h1>Episode Guard</h1><p>Next Episode prompt protection</p></div>
+      <div><h1>Episode Guard <small>v1.6</small></h1><p>Automatic transition recovery</p></div>
     </header>
 
     <section class="panel">
       <label class="switchline" for="enabled">
-        <span><strong>Protection enabled</strong><small>Block scripted Next Episode clicks</small></span>
+        <span><strong>Protection enabled</strong><small>Monitor Disney+ episode transitions</small></span>
         <input type="checkbox" id="enabled" checked>
       </label>
     </section>
 
     <section class="panel">
-      <label class="switchline" for="keepPrompt">
-        <span><strong>Keep Next Episode popup open</strong><small>Shields the popup's Close/Dismiss control.<br>Does not block Back, Exit, or rewind.</small></span>
-        <input type="checkbox" id="keepPrompt" checked>
+      <label class="switchline" for="autoRestore">
+        <span><strong>Recover unexpected episode changes</strong><small>Return to the previous episode after an automatic jump, then seek near the previous position.</small></span>
+        <input type="checkbox" id="autoRestore" checked>
       </label>
-      <p class="hint">This applies only when the popup can be identified safely. Disney+ may still switch episodes internally.</p>
+      <p class="hint">Recovery may briefly reload the player. After two repeated recoveries, it stops to avoid loops.</p>
     </section>
 
     <section class="panel">
       <label class="switchline" for="showExit">
-        <span><strong>Show Exit Player near credits</strong><small>Provides a separate Back/Exit fallback when Disney+ player controls stop responding.</small></span>
+        <span><strong>Show independent Exit Player</strong><small>A small exit button throughout playback, including when duration is unavailable.</small></span>
         <input type="checkbox" id="showExit" checked>
       </label>
     </section>
 
-    <section class="panel details">
-      <label for="mode">When to block</label>
-      <select id="mode">
-        <option value="never">Always: next episode is manual</option>
-        <option value="premature">Only until the current video ends</option>
-      </select>
-      <p class="hint">Only scripted button clicks can be blocked. Disney+ internal auto-switching is monitored, not yet reliably prevented.</p>
-    </section>
-
-    <section class="panel">
-      <label class="switchline" for="strict">
-        <span><strong>Block scripted Next Episode clicks</strong><small>Never alters video sources, browser history or manual controls</small></span>
-        <input type="checkbox" id="strict" checked>
-      </label>
-    </section>
-
     <section class="panel stats">
-      <span>Scripted Next clicks blocked</span><strong id="count">0</strong>
-    </section>
-
-    <section class="panel stats">
-      <span>Popup dismissals blocked</span><strong id="promptCount">0</strong>
+      <span>Automatic recoveries attempted</span><strong id="restoreCount">0</strong>
     </section>
 
     <button id="allowOnce" class="secondary" type="button">Allow next switch for 15 seconds</button>
     <button id="copyLog" class="secondary" type="button">Copy diagnostic report</button>
-    <p class="hint">The report helps diagnose unexpected episode switches. It logs player event types and timestamps, not account details or episode URLs.</p>
+    <p class="hint">Normal Back, Exit, rewind, and popup controls aren't intercepted. Diagnostics stay in Chrome local storage and omit account details and episode URLs.</p>
     <p id="message" class="message" role="status"></p>
-    <footer>Works only on disneyplus.com • No tracking • Unofficial extension</footer>
+    <footer>Experimental • Disney+ may change its player • Unofficial extension</footer>
   </main>
   <script src="popup.js"></script>
 </body>
