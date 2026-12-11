@@ -5,224 +5,253 @@ const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'page-guard.js'), 'utf8');
 
-function harness() {
-  let url = 'https://www.disneyplus.com/en-gb/play/ep-one';
+function harness({ startUrl = 'https://www.disneyplus.com/en-gb/play/episode-a', store = new Map(), referrer = 'https://www.disneyplus.com/en-gb/browse/a' } = {}) {
+  let url = startUrl;
   const messages = [];
-  const listeners = {};
-  const timers = [];
+  const events = {};
+  const timeouts = [];
+  const intervals = [];
   class Element {
-    constructor(tag, attrs = {}, text = '') {
-      this.tagName = tag.toUpperCase(); this.nodeType = 1; this.localName = tag.toLowerCase();
-      this.attrs = attrs; this.textContent = text; this.parentElement = null;
-      this.handlers = {}; this.children = [];
-      this.isConnected = true; this.shadowRoot = null; this.paused = false; this.ended = false;
-      this.id = ''; this.style = {}; this._rect = { left: 640, top: 500, width: 24, height: 24 };
-      this.currentTime = 50; this.duration = 100; this.currentSrc = 'blob:current'; this.src = 'blob:current';
+    constructor(tag, attrs = {}, value = '') {
+      this.nodeType = 1; this.tagName = tag.toUpperCase(); this.attrs = attrs;
+      this.textContent = value; this.parentElement = null; this.children = [];
+      this.style = {}; this.id = ''; this.isConnected = true; this.handlers = {};
+      this.paused = false; this.currentTime = 0; this.duration = Infinity;
+      this.ended = false; this.readyState = 2; this.seekable = { length: 0 };
     }
-    appendChild(node) { this.append(node); node.isConnected = true; return node; }
-    setAttribute(k, v) { this.attrs[k] = v; }
-    getBoundingClientRect() { return this._rect; }
-    append(...nodes) {
-      for (const node of nodes) { node.parentElement = this; this.children.push(node); }
-      return this;
-    }
-    getAttribute(k) { return this.attrs[k] || null; }
-    addEventListener(k, fn) { (this.handlers[k] ||= []).push(fn); }
-    emit(k, evt) { for (const fn of this.handlers[k] || []) fn(evt); }
-    matches(selector) {
-      if (selector === 'button, a, [role="button"]' || selector === 'button, a, [role="button"]') {
-        return ['BUTTON', 'A'].includes(this.tagName) || this.attrs.role === 'button';
-      }
-      return false;
-    }
+    addEventListener(name, cb) { (this.handlers[name] ||= []).push(cb); }
+    emit(name, evt = {}) { for (const cb of this.handlers[name] || []) cb(evt); }
+    append(...elements) { for (const el of elements) { el.parentElement = this; el.isConnected = true; this.children.push(el); } return this; }
+    appendChild(el) { this.append(el); return el; }
+    getAttribute(name) { return this.attrs[name] ?? null; }
+    setAttribute(name, value) { this.attrs[name] = value; }
+    remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(el => el !== this); }
     querySelectorAll(selector) {
-      const descendants = [];
-      function walk(node) { for (const child of node.children) { descendants.push(child); walk(child); } }
-      walk(this);
-      if (selector === '*') return descendants;
-      if (selector === 'video') return descendants.filter(el => el.tagName === 'VIDEO');
-      if (selector === 'video, nav') return descendants.filter(el => ['VIDEO', 'NAV'].includes(el.tagName));
-      if (selector === 'button, a, [role="button"]') return descendants.filter(el => el.matches(selector));
-      if (selector.startsWith('button')) return descendants.filter(el => el.matches('button, a, [role="button"]'));
+      const found = [];
+      const traverse = node => { for (const child of node.children) { found.push(child); traverse(child); } };
+      traverse(this);
+      if (selector === '*') return found;
+      if (selector === 'video') return found.filter(e => e.tagName === 'VIDEO');
       return [];
     }
-    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   }
   const video = new Element('video');
-  const back = new Element('button', {'aria-label':'Back'});
-  const rewind = new Element('button', {'aria-label':'Jump Back 10 Seconds'});
-  const next = new Element('button', {'aria-label':'Next Episode'}, 'Next Episode');
-  const promptNext = new Element('button', {'aria-label':'Next Episode'}, 'Next Episode');
-  const popupDismiss = new Element('button', {'aria-label':'Close'}, '');
-  const unrelatedClose = new Element('button', {'aria-label':'Close'}, '');
-  const prompt = new Element('div', {role:'dialog'}).append(promptNext, popupDismiss);
-  const player = new Element('div').append(video, back, rewind, next, prompt, unrelatedClose);
-  const body = new Element('body').append(player);
+  const back = new Element('button', { 'aria-label': 'Back' });
+  const rewind = new Element('button', { 'aria-label': 'Jump Back 10 Seconds' });
+  const pause = new Element('button', { 'aria-label': 'Pause' });
+  const next = new Element('button', { 'aria-label': 'Next Episode' });
+  const episode = new Element('a', { href: '/en-gb/play/episode-b' }, 'Season 1 Episode 2');
+  const close = new Element('button', { 'aria-label': 'Close' }, '×');
+  const body = new Element('body').append(video, back, rewind, pause, next, episode, close);
   const document = {
-    body, referrer: 'https://www.disneyplus.com/en-gb/browse/entity-example',
-    createElement(tag) { const e = new Element(tag); e.isConnected = false; return e; },
-    querySelectorAll(selector) { return body.querySelectorAll(selector); },
-    addEventListener(k, fn) { (listeners[k] ||= []).push(fn); },
+    referrer, body,
+    createElement: tag => { const e = new Element(tag); e.isConnected = false; return e; },
+    querySelectorAll: selector => body.querySelectorAll(selector),
+    getElementById: id => body.querySelectorAll('*').find(e => e.id === id && e.isConnected) || null,
+    addEventListener: (type, handler) => (events[type] ||= []).push(handler)
   };
-  const location = { assign(p) { url = new URL(p, url).href; this.lastAssigned = url; }, get href() { return url; }, get origin() { return new URL(url).origin; }, get pathname() { return new URL(url).pathname; } };
+  const location = {
+    get href() { return url; }, get pathname() { return new URL(url).pathname; },
+    get origin() { return new URL(url).origin; },
+    assign(target) { url = new URL(target, url).href; this.lastAssigned = url; },
+    replace(target) { url = new URL(target, url).href; this.lastReplaced = url; this.replaceCount = (this.replaceCount || 0) + 1; }
+  };
   const history = {
-    pushState(_a, _b, p) { url = new URL(p, url).href; return 'push-result'; },
-    replaceState(_a, _b, p) { url = new URL(p, url).href; return 'replace-result'; }
+    pushState(_state, _title, target) { url = new URL(target, url).href; return 'native-push'; },
+    replaceState(_state, _title, target) { url = new URL(target, url).href; return 'native-replace'; }
   };
   const originalPush = history.pushState, originalReplace = history.replaceState;
-  const window = {
-    addEventListener(k, fn) { (listeners[k] ||= []).push(fn); },
-    postMessage(msg) { messages.push(msg); }, innerWidth:1280, innerHeight:720, location
+  const sessionStorage = {
+    getItem(k) { return store.has(k) ? store.get(k) : null; },
+    setItem(k, v) { store.set(k, String(v)); },
+    removeItem(k) { store.delete(k); }
   };
-  vm.runInNewContext(source, {window, location, history, document, URL, Date, Object, Number, Math,
+  const window = {
+    addEventListener: (type, handler) => (events[type] ||= []).push(handler),
+    postMessage: msg => messages.push(msg),
+    innerWidth: 1280, innerHeight: 720,
+    location
+  };
+  vm.runInNewContext(source, { window, location, history, sessionStorage, document,
+    URL, Date, Object, Number, Math, JSON, WeakSet, Set, RegExp,
     MutationObserver: class { observe() {} },
-    setTimeout(fn) { timers.push(fn); return timers.length; },
-    setInterval(fn) { timers.push(fn); },
-  }, {filename:'page-guard.js'});
-  for (const task of timers.splice(0)) task();
-  video.emit('playing'); video.emit('timeupdate');
-  function fire(k, e) { for (const fn of listeners[k] || []) fn(e); }
-  function event(target, trusted, type='click') {
-    return {
-      type, isTrusted: trusted, target,
-      composedPath() {
-        const path=[]; for (let node=target; node; node=node.parentElement) path.push(node);
-        return [...path,document,window];
-      },
+    setTimeout(fn) { timeouts.push(fn); return timeouts.length; },
+    setInterval(fn) { intervals.push(fn); return intervals.length; }
+  }, { filename: 'page-guard.js' });
+  // Initial scan schedules video event listeners.
+  for (const callback of timeouts.splice(0)) callback();
+  const fire = (type, event) => { for (const fn of events[type] || []) fn(event); };
+  const tick = () => { for (const cb of intervals) cb(); };
+  function event(target, trusted = true, type = 'click') {
+    return { target, type, isTrusted: trusted,
+      composedPath() { const elements = []; for (let el = target; el; el = el.parentElement) elements.push(el); return [...elements, document, window]; },
       preventDefault() { this.prevented = true; },
       stopImmediatePropagation() { this.stopped = true; },
       stopPropagation() { this.stopped = true; }
     };
   }
-  function click(target, trusted) { const e=event(target,trusted); fire('click',e); if (!e.stopped) target.emit('click',e); return e; }
-  function pointerdown(target, trusted) { const e=event(target,trusted,'pointerdown'); fire('pointerdown',e); return e; }
-  function config({enabled=true,strict=true,keepPrompt=true,showExit=true,mode='never'}={}) {
-    fire('message', {source:window,origin:location.origin,
-      data:{source:'disneyplus-episode-guard-v1',type:'config',enabled,strict,keepPrompt,showExit,mode}});
-  }
-  return {history,originalPush,originalReplace,video,back,rewind,next,promptNext,popupDismiss,
-    unrelatedClose,prompt,player,body,document,click,pointerdown,fire,location,messages,config,timers,window};
+  function click(target, trusted = true) { const e = event(target, trusted); fire('click', e); if (!e.stopped) target.emit('click', e); return e; }
+  function pointerdown(target, trusted = true) { const e = event(target, trusted, 'pointerdown'); fire('pointerdown', e); return e; }
+  function progress(t, duration = Infinity) { video.currentTime = t; video.duration = duration; video.emit('timeupdate'); }
+  function config(items = {}) { fire('message', { source: window, origin: location.origin,
+    data: { source: 'disneyplus-episode-guard-v1', type: 'config', ...items } }); }
+  function override() { fire('message', { source: window, origin: location.origin,
+    data: { source: 'disneyplus-episode-guard-v1', type: 'allow-once' } }); }
+  return {video, back, rewind, pause, next, episode, close, body, document, store,
+    history, originalPush, originalReplace, sessionStorage, location, messages,
+    fire, tick, event, click, pointerdown, progress, config, override, intervals};
 }
 
-let count = 0;
-function check(name, fn) { fn(); count++; console.log('PASS', name); }
-check('History pushState is never intercepted', () => {
+let total = 0;
+function check(description, fn) { fn(); total++; console.log('PASS:', description); }
+const lastUrl = 'https://www.disneyplus.com/en-gb/play/episode-a';
+const nextUrl = 'https://www.disneyplus.com/en-gb/play/episode-b';
+function automaticJump(h, t=47.5) {
+  h.progress(t); h.progress(0);
+  h.history.pushState({}, '', '/en-gb/play/episode-b'); h.tick();
+}
+check('History pushState remains native', () => {
   const h=harness(); assert.strictEqual(h.history.pushState,h.originalPush);
-  assert.equal(h.history.pushState({},'', '/en-gb/play/ep-two'),'push-result');
-  assert.match(h.location.pathname,/ep-two$/);
 });
-check('History replaceState is never intercepted', () => {
+check('History replaceState remains native', () => {
   const h=harness(); assert.strictEqual(h.history.replaceState,h.originalReplace);
-  assert.equal(h.history.replaceState({},'', '/en-gb/play/ep-two'),'replace-result');
 });
-check('Video sources are never intercepted', () => {
-  const h=harness(); h.video.src='blob:next'; assert.equal(h.video.src,'blob:next');
+check('Media video.src is never intercepted', () => {
+  const h=harness(); h.video.src='blob:new'; assert.equal(h.video.src,'blob:new');
 });
-check('User Next Episode clicks always work in player controls', () => {
-  const h=harness(); assert.equal(h.click(h.next,true).prevented,undefined);
+check('Back click is unblocked', () => {
+  const h=harness(); assert.equal(h.click(h.back).prevented,undefined);
 });
-check('User Next Episode clicks always work inside prompt', () => {
-  const h=harness(); assert.equal(h.click(h.promptNext,true).prevented,undefined);
+check('Rewind click is unblocked', () => {
+  const h=harness(); assert.equal(h.click(h.rewind).prevented,undefined);
 });
-check('User Back clicks always work', () => {
-  const h=harness(); assert.equal(h.click(h.back,true).prevented,undefined);
-  assert.equal(h.pointerdown(h.back,true).prevented,undefined);
+check('Next Episode click is unblocked', () => {
+  const h=harness(); assert.equal(h.click(h.next).prevented,undefined);
 });
-check('User rewind clicks always work', () => {
-  const h=harness(); assert.equal(h.click(h.rewind,true).prevented,undefined);
+check('Player X/Close click is unblocked', () => {
+  const h=harness(); assert.equal(h.click(h.close).prevented,undefined);
 });
-check('Close inside Next Episode prompt is shielded', () => {
-  const h=harness(); const e=h.click(h.popupDismiss,true);
-  assert.equal(e.prevented,true); assert.equal(e.stopped,true);
-  assert.ok(h.messages.some(m=>m.kind==='prompt-dismiss-blocked'));
+check('User keyboard input is unblocked', () => {
+  const h=harness(); const evt={isTrusted:true,target:h.back,key:'Escape'};h.fire('keydown',evt);
+  assert.equal(evt.prevented,undefined);
 });
-check('Popup and player pointerdown are never intercepted', () => {
-  const h=harness();
-  assert.equal(h.pointerdown(h.popupDismiss,true).prevented,undefined);
-  assert.equal(h.pointerdown(h.back,true).prevented,undefined);
+check('Duration Infinity is safely represented as null in trace', () => {
+  const h=harness(); h.progress(47.5); h.progress(0);
+  assert.equal(h.messages.find(e=>e.kind==='timeline-reset').d,null);
 });
-check('Close unrelated to prompt remains functional', () => {
-  const h=harness(); assert.equal(h.click(h.unrelatedClose,true).prevented,undefined);
+check('Automatic jump after a timeline reset triggers a return to old route', () => {
+  const h=harness(); automaticJump(h);
+  assert.equal(h.location.lastReplaced,lastUrl);
+  assert.ok(h.messages.some(e=>e.kind==='auto-restore-started'));
 });
-check('Do not block prompt close when protection disabled', () => {
-  const h=harness(); h.config({enabled:false}); assert.equal(h.click(h.popupDismiss,true).prevented,undefined);
+check('Original 47.5-second position becomes seek-to-35.5 recovery marker', () => {
+  const h=harness();automaticJump(h);
+  const pending=JSON.parse(h.store.get('episode-guard-v16-pending-recovery'));
+  assert.equal(pending.seekTo,35.5); assert.equal(pending.url,lastUrl);
 });
-check('Do not block prompt close if keepPrompt disabled', () => {
-  const h=harness(); h.config({keepPrompt:false}); assert.equal(h.click(h.popupDismiss,true).prevented,undefined);
+check('Auto recovery does not modify Back history methods', () => {
+  const h=harness(); automaticJump(h);
+  assert.strictEqual(h.history.pushState,h.originalPush);
 });
-check('Do not block unrelated Close if Next control is absent', () => {
-  const h=harness(); h.prompt.children = [h.popupDismiss];
-  assert.equal(h.click(h.popupDismiss,true).prevented,undefined);
+check('Unrequested watch-to-watch change without timeline reset also recovers with progress', () => {
+  const h=harness();h.progress(41);h.history.pushState({},'', '/en-gb/play/episode-b');h.tick();
+  assert.equal(h.location.lastReplaced,lastUrl);
 });
-check('Do not block ambiguous Close in player root with video', () => {
-  const h=harness(); h.popupDismiss.parentElement = h.player;
-  assert.equal(h.click(h.popupDismiss,true).prevented,undefined);
+check('Manual Next click permits transition even after timeline reset', () => {
+  const h=harness();h.progress(47.5);h.click(h.next);h.progress(0);
+  h.history.pushState({},'', '/en-gb/play/episode-b');h.tick();
+  assert.equal(h.location.lastReplaced,undefined);
 });
-check('Synthetic Back clicks do not get blocked', () => {
-  const h=harness(); assert.equal(h.click(h.back,false).prevented,undefined);
+check('Manual episode-list click permits transition', () => {
+  const h=harness();h.progress(40);h.click(h.episode);
+  h.history.pushState({},'', '/en-gb/play/episode-b');h.tick();
+  assert.equal(h.location.lastReplaced,undefined);
 });
-check('Synthetic rewind clicks do not get blocked', () => {
-  const h=harness(); assert.equal(h.click(h.rewind,false).prevented,undefined);
+check('Unrelated Pause click does not mistakenly authorize an automatic next episode', () => {
+  const h=harness();h.progress(47.5);h.click(h.pause);h.progress(0);
+  h.history.pushState({},'', '/en-gb/play/episode-b');h.tick();
+  assert.equal(h.location.lastReplaced,lastUrl);
 });
-check('Synthetic Next Episode clicks are blocked', () => {
-  const h=harness(); const e=h.click(h.next,false);
-  assert.equal(e.prevented,true); assert.ok(h.messages.some(m=>m.kind==='blocked-scripted-next'));
+check('Back navigation from watch page to browsing is never auto-restored', () => {
+  const h=harness();h.progress(40);h.history.pushState({},'','/en-gb/browse/series');h.tick();
+  assert.equal(h.location.lastReplaced,undefined);
 });
-check('Protection off allows synthetic Next Episode', () => {
-  const h=harness(); h.config({enabled:false}); assert.equal(h.click(h.next,false).prevented,undefined);
+check('No restoration before video is sufficiently progressed', () => {
+  const h=harness();h.progress(8);h.history.pushState({},'', '/en-gb/play/episode-b');h.tick();
+  assert.equal(h.location.lastReplaced,undefined);
 });
-check('Strict option off allows synthetic Next Episode', () => {
-  const h=harness(); h.config({strict:false}); assert.equal(h.click(h.next,false).prevented,undefined);
+check('Video end event allows normal episode transition', () => {
+  const h=harness();h.progress(48);h.video.ended=true;h.video.emit('ended');
+  h.history.pushState({},'', '/en-gb/play/episode-b');h.tick();
+  assert.equal(h.location.lastReplaced,undefined);
 });
-check('Video-ended mode allows synthetic Next after ended', () => {
-  const h=harness(); h.config({mode:'premature'}); h.video.ended=true; h.video.emit('ended');
-  assert.equal(h.click(h.next,false).prevented,undefined);
+check('Disabled protection does not restore', () => {
+  const h=harness();h.config({enabled:false});automaticJump(h);
+  assert.equal(h.location.lastReplaced,undefined);
 });
-check('Never mode blocks synthetic Next even after ended', () => {
-  const h=harness(); h.video.ended=true; h.video.emit('ended');
-  assert.equal(h.click(h.next,false).prevented,true);
+check('Disabled autoRestore does not restore', () => {
+  const h=harness();h.config({autoRestore:false});automaticJump(h);
+  assert.equal(h.location.lastReplaced,undefined);
 });
-check('Keyboard is never intercepted', () => {
-  const h=harness(); const e={isTrusted:true,key:'Escape'};
-  h.fire('keydown',e); assert.equal(e.prevented,undefined);
+check('Temporary manual override permits a next episode', () => {
+  const h=harness();h.override();automaticJump(h);
+  assert.equal(h.location.lastReplaced,undefined);
 });
-check('Passive video timeline/source changes are logged', () => {
-  const h=harness(); h.video.currentSrc='blob:updated'; h.video.currentTime=0;
-  h.video.emit('timeupdate'); assert.ok(h.messages.some(m=>m.kind==='source-changed'));
+check('Same path query update is not treated as a new episode', () => {
+  const h=harness();h.progress(42);h.history.pushState({},'','/en-gb/play/episode-a?foo=bar');h.tick();
+  assert.equal(h.location.lastReplaced,undefined);
 });
-
-check('Top-left X labeled Close is treated as player Back, not popup dismissal', () => {
-  const h=harness();
-  h.popupDismiss._rect = {left: 20, top: 20, width: 30, height: 30};
-  assert.equal(h.click(h.popupDismiss,true).prevented,undefined);
+check('User-initiated back keyboard can permit watch-to-watch history', () => {
+  const h=harness();h.progress(42);h.fire('keydown',{isTrusted:true,altKey:true,key:'ArrowLeft'});
+  h.history.pushState({},'','/en-gb/play/episode-b');h.tick();
+  assert.equal(h.location.lastReplaced,undefined);
 });
-check('Independent Exit Player appears near credits and navigates to prior catalog page', () => {
-  const h=harness(); h.video.currentTime=94; h.video.emit('timeupdate');
-  const exit=h.body.querySelectorAll('button').find(b=>b.id==='disney-episode-guard-exit');
-  assert.ok(exit, 'Exit player fallback exists');
-  assert.equal(exit.style.display,'block');
-  h.click(exit,true);
-  assert.equal(h.location.lastAssigned,'https://www.disneyplus.com/en-gb/browse/entity-example');
+check('No full URL in outgoing trace messages', () => {
+  const h=harness();automaticJump(h);
+  for(const msg of h.messages) assert.ok(!JSON.stringify(msg).includes('/en-gb/play/episode-a'));
 });
-check('Independent Exit Player stays absent during mid-episode playback', () => {
-  const h=harness(); h.prompt.children=[h.promptNext]; h.video.currentTime=40; h.video.emit('timeupdate');
-  const exit=h.body.querySelectorAll('button').find(b=>b.id==='disney-episode-guard-exit');
+check('Exit player button is available throughout episode', () => {
+  const h=harness();h.progress(22);
+  const exit=h.body.querySelectorAll('*').find(e=>e.id==='disney-episode-guard-exit');
+  assert.ok(exit);assert.equal(exit.style.display,'block');
+});
+check('Exit button can navigate even when duration is Infinity', () => {
+  const h=harness();h.progress(22);
+  const exit=h.body.querySelectorAll('*').find(e=>e.id==='disney-episode-guard-exit');
+  h.click(exit);assert.equal(h.location.lastAssigned,'https://www.disneyplus.com/en-gb/browse/a');
+});
+check('Exit button does not respond to scripted clicks', () => {
+  const h=harness();h.progress(22);
+  const exit=h.body.querySelectorAll('*').find(e=>e.id==='disney-episode-guard-exit');
+  h.click(exit,false);assert.equal(h.location.lastAssigned,undefined);
+});
+check('Disabling fallback exit hides it', () => {
+  const h=harness();h.config({showExit:false});h.progress(22);
+  const exit=h.body.querySelectorAll('*').find(e=>e.id==='disney-episode-guard-exit');
   assert.ok(!exit || exit.style.display==='none');
 });
-check('Exit Player can be disabled independently', () => {
-  const h=harness(); h.config({showExit:false}); h.video.currentTime=95; h.video.emit('timeupdate');
-  const exit=h.body.querySelectorAll('button').find(b=>b.id==='disney-episode-guard-exit');
-  assert.ok(!exit || exit.style.display==='none');
+check('Restored episode seeks to stored playback time', () => {
+  const store=new Map();const a=harness({store});automaticJump(a);
+  const b=harness({store});assert.equal(b.video.currentTime,35.5);
+  assert.equal(store.has('episode-guard-v16-pending-recovery'),false);
+  assert.ok(b.messages.some(e=>e.kind==='recovery-seek-requested'));
 });
-check('Scripted click on fallback Exit Player never navigates', () => {
-  const h=harness(); h.video.currentTime=95; h.video.emit('timeupdate');
-  const exit=h.body.querySelectorAll('button').find(b=>b.id==='disney-episode-guard-exit');
-  h.click(exit,false);
-  assert.equal(h.location.lastAssigned,undefined);
+check('Only two attempts are made before recovery stops', () => {
+  const store=new Map();
+  const a=harness({store});automaticJump(a);
+  const b=harness({store});automaticJump(b);
+  const c=harness({store});automaticJump(c);
+  assert.equal(a.location.lastReplaced,lastUrl);
+  assert.equal(b.location.lastReplaced,lastUrl);
+  assert.equal(c.location.lastReplaced,undefined);
+  assert.ok(c.messages.some(e=>e.kind==='recovery-limit-reached'));
 });
-check('The native Back button stays unblocked after video ended', () => {
-  const h=harness(); h.video.ended=true; h.video.emit('ended');
-  assert.equal(h.click(h.back,true).prevented,undefined);
+check('No recovery initiated for any playlist when no video has played', () => {
+  const h=harness();h.history.pushState({},'','/en-gb/play/episode-b');h.tick();
+  assert.equal(h.location.lastReplaced,undefined);
 });
-
-console.log(`PASS: ${count} regression checks.`);
+check('Normal route observation still emits diagnostics', () => {
+  const h=harness();h.progress(42);h.history.pushState({},'','/en-gb/browse/home');h.tick();
+  assert.ok(h.messages.some(e=>e.kind==='route-changed'));
+});
+console.log(`PASS: ${total} simulated regression checks.`);
