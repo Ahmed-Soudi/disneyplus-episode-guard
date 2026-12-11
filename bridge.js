@@ -1,34 +1,35 @@
-/* Disney+ Episode Guard isolated-world bridge; no remote telemetry. */
+/* Isolated-world bridge for Disney+ Episode Guard v1.6.0. No remote telemetry. */
 (() => {
   'use strict';
   const SOURCE = 'disneyplus-episode-guard-v1';
-  const DEFAULTS = { enabled: true, mode: 'never', strict: true, keepPrompt: true, showExit: true, scriptedCountV13: 0, promptDismissV14: 0, diagnosticsV13: [] };
+  const DEFAULTS = { enabled: true, autoRestore: true, showExit: true, restoreCountV16: 0, diagnosticsV16: [] };
   function sendConfig(items) {
-    window.postMessage({
-      source: SOURCE, type: 'config',
+    window.postMessage({ source: SOURCE, type: 'config',
       enabled: items.enabled !== false,
-      mode: items.mode === 'premature' ? 'premature' : 'never',
-      strict: items.strict !== false,
-      keepPrompt: items.keepPrompt !== false,
+      autoRestore: items.autoRestore !== false,
       showExit: items.showExit !== false
     }, location.origin);
   }
   chrome.storage.local.get(DEFAULTS, sendConfig);
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local' || !('enabled' in changes || 'mode' in changes || 'strict' in changes || 'keepPrompt' in changes || 'showExit' in changes)) return;
-    chrome.storage.local.get(DEFAULTS, sendConfig);
+    if (area === 'local' && ['enabled', 'autoRestore', 'showExit'].some(k => k in changes)) {
+      chrome.storage.local.get(DEFAULTS, sendConfig);
+    }
   });
 
   let pending = [];
   let flushTimer = 0;
   let flushing = false;
   function queueLog(msg) {
+    // Deliberate allowlist. Never persist episode URLs, account IDs, video sources,
+    // captions, or any streaming/DRM material.
     pending.push({ at: msg.at || new Date().toISOString(), kind: msg.kind || 'unknown',
-      reason: msg.reason || undefined, t: msg.t, d: msg.d,
-      from: msg.from, to: msg.to, newVideo: msg.newVideo, watchToWatch: msg.watchToWatch,
-      paused: msg.paused, manual: msg.manual, version: msg.version, strategy: msg.strategy });
-    if (pending.length > 150) pending = pending.slice(-150);
-    if (!flushTimer) flushTimer = setTimeout(flush, 250);
+      t: msg.t, d: msg.d, from: msg.from, to: msg.to, watchToWatch: msg.watchToWatch,
+      manual: msg.manual, suspectedAutomatic: msg.suspectedAutomatic,
+      resetBeforeRoute: msg.resetBeforeRoute, reason: msg.reason, attempt: msg.attempt,
+      seekTo: msg.seekTo, version: msg.version, strategy: msg.strategy });
+    if (pending.length > 180) pending = pending.slice(-180);
+    if (!flushTimer) flushTimer = setTimeout(flush, 200);
   }
   async function flush() {
     clearTimeout(flushTimer);
@@ -37,39 +38,33 @@
     flushing = true;
     try {
       while (pending.length) {
-        const batch = pending.splice(0, 150);
-        const { diagnosticsV13 = [] } = await chrome.storage.local.get({ diagnosticsV13: [] });
-        await chrome.storage.local.set({ diagnosticsV13: [...diagnosticsV13, ...batch].slice(-150) });
+        const batch = pending.splice(0, 180);
+        const { diagnosticsV16 = [] } = await chrome.storage.local.get({ diagnosticsV16: [] });
+        await chrome.storage.local.set({ diagnosticsV16: [...diagnosticsV16, ...batch].slice(-180) });
       }
-    } catch (_error) {
-      // Storage may be unavailable when the tab closes; do not break playback.
+    } catch {
+      // A closing tab might make storage unavailable; never affect playback.
     } finally {
       flushing = false;
-      if (pending.length && !flushTimer) flushTimer = setTimeout(flush, 250);
+      if (pending.length && !flushTimer) flushTimer = setTimeout(flush, 200);
     }
   }
-
-  let lastCountAt = 0;
   window.addEventListener('message', event => {
     if (event.source !== window || event.origin !== location.origin) return;
     const msg = event.data;
     if (!msg || msg.source !== SOURCE) return;
     if (msg.type === 'page-ready') chrome.storage.local.get(DEFAULTS, sendConfig);
     if (msg.type === 'trace') queueLog(msg);
-    if (msg.type === 'blocked') {
-      const at = Date.now();
-      if (at - lastCountAt < 400) return;
-      lastCountAt = at;
-      const key = msg.reason === 'prompt-dismiss' ? 'promptDismissV14' : 'scriptedCountV13';
-      chrome.storage.local.get({ [key]: 0 }, result => {
-        chrome.storage.local.set({ [key]: result[key] + 1 });
+    if (msg.type === 'recovered') {
+      chrome.storage.local.get({ restoreCountV16: 0 }, r => {
+        chrome.storage.local.set({ restoreCountV16: r.restoreCountV16 + 1 });
       });
     }
   });
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
     if (msg && msg.type === 'allow-once') {
       window.postMessage({ source: SOURCE, type: 'allow-once' }, location.origin);
-      sendResponse({ ok: true });
+      respond({ ok: true });
     }
   });
 })();
