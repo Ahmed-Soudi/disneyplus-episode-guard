@@ -1,38 +1,44 @@
-# Disney+ Episode Guard
+# Disney+ Episode Guard v1.6.0
 
-Experimental, unofficial Chrome/Chromium extension that attempts to prevent premature Disney+ next-episode changes. No DRM/network interception, tracking, or media downloading.
+An experimental, unofficial Chrome/Chromium extension addressing Disney+ switching to another episode while the current episode is playing, even when profile **Autoplay** is disabled.
 
-## Version 1.5.0
+## Why v1.6 changed strategy
 
-- Adds an **Exit player** fallback button near the end of playback or when a recognized Next Episode prompt appears. This is a deliberate navigation action separate from Disney+'s potentially unresponsive player Back/Exit control. It returns to the last same-origin browsing page if known, or to the Disney+ home page.
-- Stops intercepting `pointerdown` on popup controls. This should avoid suppressing native Back/Exit input.
-- Avoids blocking top-left X/Close buttons, which can represent the **player Back control** rather than the Next Episode popup dismiss button.
-- Keeps the conservative v1.4 popup-dismiss protection (only when a small, distinct Next Episode popup can be identified) and the scripted Next Episode click check.
-- Never blocks `history.pushState`/`replaceState`, video media sources, rewind, keyboard input, or the native player Back/Exit navigation.
-- Adds the **Show Exit Player near credits** setting (enabled by default).
+A v1.5 diagnostic report (December 11, 2026) recorded:
 
-### Known limitations
+- `timeline-reset` at 47.5 seconds, resetting the video clock to 0;
+- within approximately 0.6 seconds, `route-changed` with `watchToWatch: true` and `manual: false`;
+- zero scripted Next Episode clicks or popup dismissals blocked; and
+- `d: null` (the video did not expose a finite duration).
 
-- This is not a verified fix for Disney+'s internal episode transition logic. The popup workaround is based on a [user report](https://bugzilla.mozilla.org/show_bug.cgi?id=2069771) that leaving the popup open stopped a premature skip.
-- The fallback Exit button is a workaround, **not** a repair of Disney+'s Back button. It is visible only when nearing the end of the video or a recognized Next Episode popup appears; it may be hidden by browser fullscreen or unknown Disney+ UI variants.
-- The extension has not been tested in a signed-in Disney+ streaming session. Automated tests cover simulated browser/player behavior only.
-- A default home URL may differ between locales. The Exit button will prefer the last known Disney+ browsing page whenever possible.
+Thus the v1.5 popup guard cannot stop this form of transition, and a countdown based on duration cannot be relied on. Earlier attempts to cancel History API calls also made the player Back button unresponsive.
+
+## v1.6 behavior
+
+- **Automatic route recovery (on by default):** after an unsolicited watch-to-watch route change while there was recent video playback and no `ended` event, the extension attempts to return to the previous episode with a normal full-page `location.replace`. It then requests a seek to ~12 seconds before the last recorded playback position.
+- **No cancellation** of Disney+'s `history.pushState`, `history.replaceState`, video source setters, Back/Exit controls, popup clicks, rewind, or keyboard events.
+- **Independent Exit Player** button appears throughout playback, not just near the end, because the HTML video duration may be Infinity/unknown.
+- **Manual episode selection** through a recognizable Next Episode or episode-list control is respected. The popup also offers **Allow next switch for 15 seconds** for UI variants that aren't recognized.
+- **Loop safety:** a maximum of two recovery attempts for a particular episode within two minutes. If the app repeats the switch, recovery stops rather than cycling indefinitely.
+- **Diagnostics** of playback events and route classification are stored locally in Chrome, with no full video URLs, account data, protected media or streaming requests.
+
+### Important limitations
+
+This is **recovery after an automatic transition**, not a guarantee that Disney+ never initiates one. A brief reload is expected, and restoring the playhead depends on Disney+'s seekable stream/player. If the service uses the same route for multiple episodes, if a video is replaced without a route change, or if the player refuses to seek, this version may still fail. The fix has not been verified against a signed-in live Disney+ player. The simulated regression checks are not a substitute for that verification.
+
+The extension intentionally does not intercept DRM, network requests, license sessions, or protected media, and does not download or record video. It is not affiliated with Disney.
 
 ## Install / update
 
-1. Use the v1.5.0 ZIP or clone this repository. Extract into a permanent folder.
-2. Open `chrome://extensions`, enable Developer mode, and **disable/remove older Episode Guard versions**.
-3. Click **Load unpacked** and select the folder with `manifest.json`, or reload an existing unpacked installation after replacing the files.
-4. Refresh your Disney+ tab.
+If the source is installed through Git, update the existing folder with:
 
-## Settings
+```cmd
+cd /d "C:\Users\memo2\Downloads\disneyplus-episode-guard" && git fetch origin main && git reset --hard origin/main && git clean -fd && git pull --ff-only origin main && git status
+```
 
-- **Protection enabled**: overall enable/disable.
-- **Keep Next Episode popup open**: block clicks on a safely recognized Next Episode popup's Close/Dismiss button, not the player Back button.
-- **Show Exit Player near credits**: display a small fallback button when the video is almost over or a next-episode prompt is identified.
-- **Block scripted Next Episode clicks**: restrict untrusted programmatic clicks on Next Episode controls.
-- **When to block**: always or only until the HTML video reports `ended` (applies to scripted clicks, not Disney+ internal transitions).
-- **Copy diagnostic report**: copies locally recorded playback events and timestamps; no URLs, streaming data, account identifiers or tokens.
+**Warning:** The command deletes untracked files and discards uncommitted changes. Use it only when that is what you want.
+
+For a fresh installation: download the ZIP, extract it, visit `chrome://extensions`, enable Developer Mode, and select **Load unpacked**. Reload the extension and refresh Disney+ when updating.
 
 ## Development
 
@@ -43,4 +49,4 @@ node --check popup.js
 node tests/guard.test.cjs
 ```
 
-The MIT license applies. This project is not affiliated with Disney.
+MIT licensed. The repository does not collect telemetry.
