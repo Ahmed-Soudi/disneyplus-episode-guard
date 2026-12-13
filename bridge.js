@@ -1,18 +1,18 @@
-/* Isolated-world bridge for Disney+ Episode Guard v1.6.0. No remote telemetry. */
+/* Isolated-world bridge for Disney+ Episode Guard v1.6.1. No remote telemetry. */
 (() => {
   'use strict';
   const SOURCE = 'disneyplus-episode-guard-v1';
-  const DEFAULTS = { enabled: true, autoRestore: true, showExit: true, restoreCountV16: 0, diagnosticsV16: [] };
+  const DEFAULTS = { enabled: true, autoRestore: false, autoRestoreConsentV161: false, showExit: true, restoreCountV16: 0, diagnosticsV16: [] };
   function sendConfig(items) {
     window.postMessage({ source: SOURCE, type: 'config',
       enabled: items.enabled !== false,
-      autoRestore: items.autoRestore !== false,
+      autoRestore: items.autoRestoreConsentV161 === true && items.autoRestore === true,
       showExit: items.showExit !== false
     }, location.origin);
   }
   chrome.storage.local.get(DEFAULTS, sendConfig);
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && ['enabled', 'autoRestore', 'showExit'].some(k => k in changes)) {
+    if (area === 'local' && ['enabled', 'autoRestore', 'autoRestoreConsentV161', 'showExit'].some(k => k in changes)) {
       chrome.storage.local.get(DEFAULTS, sendConfig);
     }
   });
