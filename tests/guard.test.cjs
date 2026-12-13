@@ -106,7 +106,8 @@ let total = 0;
 function check(description, fn) { fn(); total++; console.log('PASS:', description); }
 const lastUrl = 'https://www.disneyplus.com/en-gb/play/episode-a';
 const nextUrl = 'https://www.disneyplus.com/en-gb/play/episode-b';
-function automaticJump(h, t=47.5) {
+function automaticJump(h, t=47.5, enableRecovery=true) {
+  if (enableRecovery) h.config({autoRestore:true});
   h.progress(t); h.progress(0);
   h.history.pushState({}, '', '/en-gb/play/episode-b'); h.tick();
 }
@@ -154,7 +155,7 @@ check('Auto recovery does not modify Back history methods', () => {
   assert.strictEqual(h.history.pushState,h.originalPush);
 });
 check('Unrequested watch-to-watch change without timeline reset also recovers with progress', () => {
-  const h=harness();h.progress(41);h.history.pushState({},'', '/en-gb/play/episode-b');h.tick();
+  const h=harness();h.config({autoRestore:true});h.progress(41);h.history.pushState({},'', '/en-gb/play/episode-b');h.tick();
   assert.equal(h.location.lastReplaced,lastUrl);
 });
 check('Manual Next click permits transition even after timeline reset', () => {
@@ -168,7 +169,7 @@ check('Manual episode-list click permits transition', () => {
   assert.equal(h.location.lastReplaced,undefined);
 });
 check('Unrelated Pause click does not mistakenly authorize an automatic next episode', () => {
-  const h=harness();h.progress(47.5);h.click(h.pause);h.progress(0);
+  const h=harness();h.config({autoRestore:true});h.progress(47.5);h.click(h.pause);h.progress(0);
   h.history.pushState({},'', '/en-gb/play/episode-b');h.tick();
   assert.equal(h.location.lastReplaced,lastUrl);
 });
@@ -186,11 +187,16 @@ check('Video end event allows normal episode transition', () => {
   assert.equal(h.location.lastReplaced,undefined);
 });
 check('Disabled protection does not restore', () => {
-  const h=harness();h.config({enabled:false});automaticJump(h);
+  const h=harness();h.config({enabled:false,autoRestore:true});automaticJump(h,47.5,false);
+  assert.equal(h.location.lastReplaced,undefined);
+});
+check('Recovery is disabled by default for safety', () => {
+  const h=harness();h.progress(47.5);h.progress(0);
+  h.history.pushState({}, '', '/en-gb/play/episode-b');h.tick();
   assert.equal(h.location.lastReplaced,undefined);
 });
 check('Disabled autoRestore does not restore', () => {
-  const h=harness();h.config({autoRestore:false});automaticJump(h);
+  const h=harness();h.config({autoRestore:false});automaticJump(h,47.5,false);
   assert.equal(h.location.lastReplaced,undefined);
 });
 check('Temporary manual override permits a next episode', () => {
@@ -232,17 +238,24 @@ check('Disabling fallback exit hides it', () => {
 });
 check('Restored episode seeks to stored playback time', () => {
   const store=new Map();const a=harness({store});automaticJump(a);
-  const b=harness({store});assert.equal(b.video.currentTime,35.5);
+  const b=harness({store});b.config({autoRestore:true});b.video.emit('loadedmetadata');assert.equal(b.video.currentTime,35.5);
   assert.equal(store.has('episode-guard-v16-pending-recovery'),false);
   assert.ok(b.messages.some(e=>e.kind==='recovery-seek-requested'));
 });
-check('Only two attempts are made before recovery stops', () => {
+check('Disabled recovery does not seek an old pending marker', () => {
+  const store=new Map();const a=harness({store});automaticJump(a);
+  const b=harness({store});b.video.emit('loadedmetadata');
+  assert.equal(b.video.currentTime,0);
+  b.config({autoRestore:false});
+  assert.equal(store.has('episode-guard-v16-pending-recovery'),false);
+});
+check('Only one attempt is made before recovery stops', () => {
   const store=new Map();
   const a=harness({store});automaticJump(a);
   const b=harness({store});automaticJump(b);
   const c=harness({store});automaticJump(c);
   assert.equal(a.location.lastReplaced,lastUrl);
-  assert.equal(b.location.lastReplaced,lastUrl);
+  assert.equal(b.location.lastReplaced,undefined);
   assert.equal(c.location.lastReplaced,undefined);
   assert.ok(c.messages.some(e=>e.kind==='recovery-limit-reached'));
 });
