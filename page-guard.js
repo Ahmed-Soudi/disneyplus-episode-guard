@@ -1,4 +1,4 @@
-/* Disney+ Episode Guard v1.6.0
+/* Disney+ Episode Guard v1.6.1
  * Detect and recover from unexpected watch-to-watch transitions without
  * intercepting History APIs, media setters, or Disney+ player controls.
  * Unofficial; compatibility with the live player is not guaranteed.
@@ -11,7 +11,7 @@
   const SOURCE = 'disneyplus-episode-guard-v1';
   const RECOVERY_KEY = 'episode-guard-v16-pending-recovery';
   const ATTEMPTS_KEY = 'episode-guard-v16-attempts';
-  const settings = { enabled: true, autoRestore: true, showExit: true };
+  const settings = { enabled: true, autoRestore: false, showExit: true };
   const seen = new WeakSet();
   const shadowRoots = new Set();
   const now = () => Date.now();
@@ -133,7 +133,7 @@
   window.addEventListener('popstate', () => { manualNavigationUntil = now() + 2000; });
 
   function tryRestoreSeek(video) {
-    if (!pendingRecovery) return;
+    if (!settings.autoRestore || !pendingRecovery) return;
     if (now() - pendingRecovery.at > 35000) { pendingRecovery = null; clearSession(RECOVERY_KEY); return; }
     if (location.href !== pendingRecovery.url || video.readyState < 1) return;
     let target = Number(pendingRecovery.seekTo);
@@ -216,11 +216,11 @@
     const source = parseUrl(fromUrl);
     if (!source || source.origin !== location.origin || !playerPath(source)) return;
     const recent = readSession(ATTEMPTS_KEY);
-    const same = recent && recent.url === source.href && now() - recent.at < 120000;
+    const same = recent && recent.url === source.href && now() - recent.at < 600000;
     const count = same ? recent.count + 1 : 1;
-    if (count > 2) {
+    if (count > 1) {
       trace('recovery-limit-reached', { reason });
-      showToast('Automatic switching continues. Recovery paused to avoid a loop.');
+      showToast('Recovery paused: repeated episode switching detected.');
       return;
     }
     const marker = { url: source.href, seekTo: Math.max(0, seekFrom - 12), at: now() };
@@ -265,7 +265,8 @@
     if (!msg || msg.source !== SOURCE) return;
     if (msg.type === 'config') {
       settings.enabled = msg.enabled !== false;
-      settings.autoRestore = msg.autoRestore !== false;
+      settings.autoRestore = msg.autoRestore === true;
+      if (!settings.autoRestore) { pendingRecovery = null; clearSession(RECOVERY_KEY); }
       settings.showExit = msg.showExit !== false;
       showExit();
     } else if (msg.type === 'allow-once') {
@@ -273,6 +274,6 @@
       trace('temporary-override');
     }
   });
-  trace('guard-ready', { version: '1.6.0', strategy: 'auto-route-recovery-no-navigation-interception' });
+  trace('guard-ready', { version: '1.6.1', strategy: 'diagnostics-and-exit-with-opt-in-single-recovery' });
   notify('page-ready');
 })();
