@@ -10,7 +10,7 @@
   <main>
     <header>
       <div class="logo" aria-hidden="true">🛡</div>
-      <div><h1>Episode Guard <small>v1.6</small></h1><p>Automatic transition recovery</p></div>
+      <div><h1>Episode Guard <small>v1.6.1</small></h1><p>Safe default: monitoring and manual exit</p></div>
     </header>
 
     <section class="panel">
@@ -22,10 +22,10 @@
 
     <section class="panel">
       <label class="switchline" for="autoRestore">
-        <span><strong>Recover unexpected episode changes</strong><small>Return to the previous episode after an automatic jump, then seek near the previous position.</small></span>
-        <input type="checkbox" id="autoRestore" checked>
+        <span><strong>Experimental automatic recovery (optional)</strong><small>Off by default, including after upgrading. Rewinds may return to credits and cannot prevent Disney+ internally switching episodes.</small></span>
+        <input type="checkbox" id="autoRestore">
       </label>
-      <p class="hint">Recovery may briefly reload the player. After two repeated recoveries, it stops to avoid loops.</p>
+      <p class="hint">Recovery may briefly reload the player. Recovery stops after one attempt per episode for 10 minutes to avoid repeating credits.</p>
     </section>
 
     <section class="panel">
