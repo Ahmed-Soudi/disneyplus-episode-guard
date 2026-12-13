@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Disney+ Episode Guard",
   "short_name": "Episode Guard",
-  "version": "1.6.0",
-  "description": "Attempts to recover the current Disney+ episode after an unsolicited transition, without intercepting player controls.",
+  "version": "1.6.1",
+  "description": "Tracks premature Disney+ episode changes and provides a manual exit fallback. Experimental automatic recovery is opt-in.",
   "minimum_chrome_version": "111",
   "permissions": [
     "storage"
